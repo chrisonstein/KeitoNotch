@@ -1,6 +1,6 @@
 ---
 name: keito
-description: Log time or control the timer in Keito through the Keito Notch app on this Windows PC — "log 30 minutes on CSD-1234", "start a timer on ABC-12", "stop the timer", "what's running", "how much did I log today", "klok op", "boek een half uur", "timer stoppen", "wat heb ik vandaag geboekt". Uses the running app, so its ticket rules apply and the change shows in the notch with Undo.
+description: Log time or control the timer in Keito through the Keito Notch app on this Windows PC — "log 30 minutes on CSD-1234", "start a timer on ABC-12", "stop the timer", "what's running", "how much did I log today", "that entry should be 8 hours", "klok op", "boek een half uur", "timer stoppen", "wat heb ik vandaag geboekt", "de timer liep door, maak er 8 uur van". Uses the running app, so its ticket rules apply and the change shows in the notch with Undo.
 ---
 
 # Keito via Keito Notch
@@ -22,10 +22,11 @@ From Git Bash: `pwsh -NoProfile -File "$LOCALAPPDATA/Keito Notch/keito.ps1" stat
 
 | Command | Does |
 |---|---|
-| `status` | running timer (ticket, project, client, task, minutes) and today's entries |
+| `status` | running timer (id, ticket, project, client, task, minutes) and today's entries (each with its `id`) |
 | `start CSD-1234 [-Notes ".."]` | starts a timer on that ticket. **A running timer is stopped** (the message names it); Undo restores it |
 | `log CSD-1234 30m [-Date yesterday] [-Notes ".."]` | books a fixed duration: `30m`, `1h`, `1h30`, `1.5h`, `1:30` |
-| `stop` | stops the running timer |
+| `stop` | stops the running timer; the reply's `entry` is its id |
+| `edit <id> 8h` | changes **only the duration** of that one entry; the reply has `before` and `after` |
 | `-Project ".." -Task ".."` | with start/log: pick by name when the rules don't know, or to override them |
 
 Without `-Notes` the ticket's Jira title becomes the note.
@@ -54,6 +55,12 @@ One JSON line: `{"ok":true|false,"message":"…",…}`.
 - Booking time is the user's work record: only book what the user asked for, with the duration they said.
   When they're vague ("log some time on that ticket"), ask how long.
 - Confirm a `log` on another day than today in your reply (the date is in the message).
+- `edit` is for correcting a duration, e.g. a timer that ran on overnight: `stop` gives the id, then
+  `edit <id> <duration>` with the duration **the user** names (never guess it), and report the before and
+  after. It follows the form's rules and refuses a running timer ("stop it first"), an approved or invoiced
+  entry, 24 hours or more, and an entry without notes when Keito requires them; it changes nothing else (any
+  other option is refused). An id from an older day: only today's, the notch's shown week and the 30 latest
+  entries are found.
 - `start` while a timer runs stops that timer: when the user didn't mention switching, say which one stopped
   (it's in the message) so they can Undo.
 - `status` shows client names: fine in the user's own session; don't paste it into anything that leaves the machine.

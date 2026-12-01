@@ -200,6 +200,11 @@ export class KeitoClient {
     await this.request("PATCH", `time_entries/${id}`, {}, entry);
   }
 
+  /** Changes only the duration; Keito leaves every field it isn't sent alone. */
+  async setHours(id: ID, hours: number) {
+    await this.request("PATCH", `time_entries/${id}`, {}, { hours });
+  }
+
   async delete(id: ID) {
     await this.request("DELETE", `time_entries/${id}`);
   }
