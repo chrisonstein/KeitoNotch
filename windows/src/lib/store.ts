@@ -45,6 +45,8 @@ export interface EntryInput {
   jira: JiraIssue | null;
   existingRef: ExternalReference | null;
   notes: string;
+  /** Internal note (team only); used only when the workspace has internal notes on. */
+  internalNotes?: string;
   editing: TimeEntry | null;
   calendarEventId?: string;
 }
@@ -147,6 +149,11 @@ export class AppStore {
 
   get canOverrideBillable(): boolean {
     return this.user?.company?.time_billability_overrides_enabled !== false && this.user?.capabilities?.can_edit_time_billability === true;
+  }
+
+  /** The workspace uses internal notes on time entries: the form shows a "Team only" field for them. */
+  get internalNotesEnabled(): boolean {
+    return this.user?.company?.internal_time_notes_enabled === true;
   }
 
   get requireNotes(): boolean {
@@ -540,6 +547,7 @@ export class AppStore {
           }
       : null;
     const notes = input.notes || null;
+    const internalNotes = this.internalNotesEnabled ? input.internalNotes?.trim() || null : null;
     const billable = this.canOverrideBillable ? input.billable : undefined;
     const name = input.project.name;
 
@@ -552,9 +560,16 @@ export class AppStore {
         notes,
         external_reference: ref,
       };
+      if (this.internalNotesEnabled) u.internal_notes = internalNotes;
       if (input.timing.kind === "duration") u.hours = input.timing.hours;
       const id = input.editing.id;
-      const ok = await this.perform(() => this.keito.update(id, u));
+      let saved: TimeEntry | null = null;
+      const ok = await this.perform(async () => {
+        saved = await this.keito.update(id, u);
+      });
+      // (Assigned inside the closure, so TypeScript can't see it's set: name the type.)
+      const savedEntry = saved as TimeEntry | null;
+      if (ok && savedEntry) this.checkInternalNotesSaved(internalNotes, savedEntry);
       if (ok) {
         this.showToast("Entry updated");
         void this.learnCustomerTask(input);
@@ -568,6 +583,7 @@ export class AppStore {
       spent_date: dayKey(input.date),
       billable,
       notes: notes ?? undefined,
+      internal_notes: internalNotes ?? undefined,
       external_reference: ref ?? undefined,
       metadata: input.calendarEventId ? { calendar_event_id: input.calendarEventId } : undefined,
       source: "desktop",
@@ -603,6 +619,7 @@ export class AppStore {
         hours: Math.max(0.01, Math.round(hours * 100) / 100),
         billable: this.canOverrideBillable ? entry.billable ?? undefined : undefined,
         notes: entry.notes ?? undefined,
+        internal_notes: entry.internal_notes ?? undefined,
         external_reference: entry.external_reference ?? undefined,
         source: "desktop",
       };
@@ -618,6 +635,18 @@ export class AppStore {
   }
 
   /** Creates an entry; Undo deletes it and resumes whatever ran before. */
+  /**
+   * Keito's API doesn't document internal notes as writable: if one didn't stick, say so instead of losing it quietly.
+   * (Same check as the Mac app.)
+   */
+  private checkInternalNotesSaved(sent: string | null, saved: TimeEntry) {
+    if (!this.internalNotesEnabled) return;
+    if ((sent ?? "") !== (saved.internal_notes ?? "").trim()) {
+      this.lastError = "Keito didn't save the internal note. Add it in Keito for now.";
+      this.notify();
+    }
+  }
+
   private async createWithUndo(entry: NewTimeEntry, message: string): Promise<boolean> {
     const prev = entry.is_running ? this.running : null;
     let created: TimeEntry | null = null;
@@ -625,6 +654,7 @@ export class AppStore {
       created = await this.keito.create(entry);
     });
     if (!ok || !created) return ok;
+    this.checkInternalNotesSaved(entry.internal_notes ?? null, created as TimeEntry);
     const id = (created as TimeEntry).id;
     this.showToast(message, async () => {
       await this.perform(async () => {

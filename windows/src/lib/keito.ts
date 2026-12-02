@@ -196,8 +196,10 @@ export class KeitoClient {
     await this.request("PATCH", `time_entries/${id}/restart`, {}, { replace_running: true });
   }
 
-  async update(id: ID, entry: TimeEntryUpdate) {
-    await this.request("PATCH", `time_entries/${id}`, {}, entry);
+  /** The saved entry, when Keito returns one (it does for the v2 API). */
+  async update(id: ID, entry: TimeEntryUpdate): Promise<TimeEntry | null> {
+    const r = await this.request("PATCH", `time_entries/${id}`, {}, entry);
+    return r && typeof r === "object" && "id" in (r as object) ? (r as TimeEntry) : null;
   }
 
   async delete(id: ID) {

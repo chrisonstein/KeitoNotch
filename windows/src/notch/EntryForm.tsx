@@ -8,11 +8,13 @@ import { meetingTask } from "../lib/matcher";
 import { addDays, fromKey, isToday, shortDay, startOfDay } from "../lib/dates";
 import * as fmt from "../lib/duration";
 import type { ExternalReference, JiraIssue, Project, TaskItem } from "../lib/models";
-import { CalendarIcon, ChevronDown, ChevronLeft, ChevronRight, Close, Play, Star, Trash } from "../icons";
+import { CalendarIcon, ChevronDown, ChevronLeft, ChevronRight, Close, Lock, Play, Star, Trash } from "../icons";
 import { IconButton, Kbd, ProjectDot, Spinner, TicketChip } from "./parts";
 import type { Nav } from "./NotchApp";
 
-type Field = "project" | "task" | "jira" | "notes" | "time";
+type Field = "project" | "task" | "jira" | "notes" | "internalNotes" | "time";
+
+const INTERNAL_NOTES_EXPLANATION = "These notes stay inside your team and are not included in client-facing reports.";
 
 const FAV = "fav:";
 
@@ -57,6 +59,8 @@ export function EntryForm({ nav }: { nav: Nav }) {
   const [jiraLoading, setJiraLoading] = useState(false);
   const [existingRef, setExistingRef] = useState<ExternalReference | null>(null);
   const [notes, setNotes] = useState("");
+  /** Internal note (team only), when the workspace uses them. */
+  const [internalNotes, setInternalNotes] = useState("");
   const [notesFromTicket, setNotesFromTicket] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -79,9 +83,30 @@ export function EntryForm({ nav }: { nav: Nav }) {
     task: useRef<HTMLInputElement>(null),
     jira: useRef<HTMLInputElement>(null),
     notes: useRef<HTMLTextAreaElement>(null),
+    internalNotes: useRef<HTMLTextAreaElement>(null),
     time: useRef<HTMLInputElement>(null),
   };
+  /** The scrolling area and the fields in it: the window grows until the fields fit (nav.fitForm). */
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
   const focusField = (f: Field) => window.setTimeout(() => refs[f].current?.focus(), 0);
+
+  // No scrolling: tell the notch how much taller the fields are than the space they have (or how much shorter,
+  // once it grew), and it resizes the window. Dropdowns are absolutely positioned, so they don't count.
+  useEffect(() => {
+    const body = bodyRef.current;
+    const fields = fieldsRef.current;
+    if (!body || !fields) return;
+    const measure = () => nav.fitForm(fields.offsetHeight - body.clientHeight);
+    const ro = new ResizeObserver(measure);
+    ro.observe(body);
+    ro.observe(fields);
+    measure();
+    return () => {
+      ro.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const editingRunning = !!editing && editing.id === s.running?.id;
   const defaultBillable = task?.billable ?? project?.is_billable ?? true;
@@ -94,6 +119,7 @@ export function EntryForm({ nav }: { nav: Nav }) {
       const p = store.projectFor(editing)
         ?? (editing.project ? { id: editing.project.id, name: editing.project.name ?? "Project" } : null);
       setNotes(editing.notes ?? "");
+      setInternalNotes(editing.internal_notes ?? "");
       const d = editing.spent_date ? fromKey(editing.spent_date) : null;
       if (d) setDate(d);
       if (!editingRunning && editing.hours != null) setTimeText(fmt.hoursLabel(editing.hours));
@@ -443,7 +469,7 @@ export function EntryForm({ nav }: { nav: Nav }) {
     const t = timing.input;
     const ok = await store.submit({
       project, task, date, timing: t, billable, jira: jiraIssue, existingRef,
-      notes: notes.trim(), editing, calendarEventId: event?.id,
+      notes: notes.trim(), internalNotes, editing, calendarEventId: event?.id,
     });
     setSubmitting(false);
     if (!ok) return;
@@ -507,8 +533,8 @@ export function EntryForm({ nav }: { nav: Nav }) {
         <IconButton label="Close" onClick={() => nav.set("collapsed")}><Close /></IconButton>
       </div>
 
-      <div className="panel-body" style={{ overflowY: focus === "project" || focus === "task" || focus === "jira" ? "visible" : "auto" }}>
-        <div className="form">
+      <div className="panel-body" ref={bodyRef} style={{ overflowY: focus === "project" || focus === "task" || focus === "jira" ? "visible" : "auto" }}>
+        <div className="form" ref={fieldsRef}>
           <FieldBox
             title="Jira ticket"
             trailing={!s.hasJira ? "Set up Jira in Settings" : jiraIssue && ticketReason ? ticketReason : "Optional · links the entry"}
@@ -617,6 +643,28 @@ export function EntryForm({ nav }: { nav: Nav }) {
               onChange={(e) => setNotes(e.target.value)}
             />
           </FieldBox>
+
+          {s.internalNotesEnabled && (
+            // Styled like Keito's web app: an amber "Team only" box.
+            <div className="field team-box">
+              <div className="field-label" aria-hidden="true">
+                <span>Internal notes</span>
+                <span className="team-badge"><Lock size={10} /> Team only</span>
+              </div>
+              <textarea
+                ref={refs.internalNotes}
+                className="input-area short"
+                value={internalNotes}
+                placeholder="Add context for your team (optional)"
+                aria-label="Internal notes, team only"
+                aria-describedby="internal-notes-help"
+                onFocus={() => setFocus("internalNotes")}
+                onBlur={() => setFocus(null)}
+                onChange={(e) => setInternalNotes(e.target.value)}
+              />
+              <p id="internal-notes-help" className="team-help">{INTERNAL_NOTES_EXPLANATION}</p>
+            </div>
+          )}
 
           <div className="row" style={{ alignItems: "flex-start", gap: 10 }}>
             <div className="grow">

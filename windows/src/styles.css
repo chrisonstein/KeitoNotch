@@ -21,6 +21,8 @@
   --danger: #c4281c;
   --danger-text: #c4281c;
   --overtime: #b25000;
+  /* "Team only" text on the amber tint: deeper than --overtime for ≥ 4.5:1 on the badge (5.0:1). */
+  --team-text: #8f4000;
   --popover: #ffffff;
   --window: #f3f3f3;
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -50,6 +52,7 @@
     --danger: #d70015;
     --danger-text: #ff6961;
     --overtime: #ff9f0a;
+    --team-text: #ff9f0a;
     --popover: #232529;
     --window: #202020;
   }
@@ -77,6 +80,7 @@
   --danger: #d70015;
   --danger-text: #ff6961;
   --overtime: #ff9f0a;
+  --team-text: #ff9f0a;
   --popover: #232529;
   --window: #202020;
 }
@@ -503,3 +507,24 @@ textarea.input-area:focus { background: var(--raise2); border-color: var(--accen
 .cal-list { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; }
 .cal-list label { display: flex; align-items: center; gap: 8px; }
 a { color: var(--accent); }
+
+/* Internal notes: Keito's "Team only" box (amber tint, lock badge, explanation underneath). */
+.team-box {
+  padding: 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--overtime) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--overtime) 35%, transparent);
+}
+.team-box .field-label { justify-content: flex-start; gap: 8px; align-items: center; }
+.team-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0;
+  color: var(--team-text);
+  background: color-mix(in srgb, var(--overtime) 16%, transparent);
+}
+.team-help { margin: 0; font-size: 11px; color: var(--team-text); }
+textarea.input-area.short { min-height: 0; height: 52px; }
+@media (prefers-contrast: more) {
+  .team-box { border-color: var(--overtime); }
+}

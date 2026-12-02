@@ -39,6 +39,8 @@ export interface TimeEntry {
   /** Saved seconds before the current run. */
   duration_seconds?: number | null;
   notes?: string | null;
+  /** Internal note (team only, not in client-facing reports); when the workspace uses internal notes. */
+  internal_notes?: string | null;
   is_running?: boolean | null;
   timer_started_at?: string | null;
   billable?: boolean | null;
@@ -58,6 +60,10 @@ export interface CompanyPolicy {
   timezone?: string;
   week_start_day?: string;
   require_notes?: boolean;
+  /** The workspace uses internal notes on time entries (false for external client memberships). */
+  internal_time_notes_enabled?: boolean;
+  /** Who sees them, e.g. "all_users". */
+  internal_time_notes_visibility?: string;
   time_billability_overrides_enabled?: boolean;
 }
 
@@ -80,6 +86,7 @@ export interface NewTimeEntry {
   replace_running?: boolean;
   billable?: boolean;
   notes?: string;
+  internal_notes?: string;
   source: "desktop";
   external_reference?: ExternalReference | null;
   metadata?: Record<string, string>;
@@ -95,6 +102,8 @@ export interface TimeEntryUpdate {
   notes: string | null;
   /** null removes */
   external_reference: ExternalReference | null;
+  /** Only sent when the workspace uses internal notes; null clears. */
+  internal_notes?: string | null;
 }
 
 export interface JiraIssue {

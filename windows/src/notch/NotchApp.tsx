@@ -15,7 +15,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { store, useStore } from "../lib/store";
 import { native } from "../lib/native";
-import { hasKeito, savePrefs, type IslandPos, type NotchStyle } from "../lib/prefs";
+import { hasKeito, savePrefs, TEXT_SCALE, type IslandPos, type NotchStyle } from "../lib/prefs";
 import { applyAppearance } from "../lib/appearance";
 import { installUpdate, startDailyChecks } from "../lib/updates";
 import { dayKey } from "../lib/dates";
@@ -51,6 +51,8 @@ export interface Nav {
   restartPrompt: TimeEntry | null;
   setRestartPrompt(e: TimeEntry | null): void;
   form: FormSeed;
+  /** The entry form's fields are `delta` px taller (or shorter) than the space they have: resize to fit. */
+  fitForm(delta: number): void;
 }
 
 const isOpen = (m: Mode) => m === "day" || m === "form" || m === "calendar";
@@ -134,6 +136,17 @@ export interface DragHandlers {
 export function NotchApp() {
   const s = useStore();
   const [mode, setMode] = useState<Mode>("collapsed");
+  /** Entry form: extra height (CSS px, before the text-size zoom) so every field fits without scrolling. */
+  const [formExtra, setFormExtra] = useState(0);
+  const fitForm = useCallback((delta: number) => {
+    if (Math.abs(delta) <= 2) return;
+    setFormExtra((e) => {
+      // Never taller than the screen: then the form scrolls, as before.
+      const z = TEXT_SCALE[store.prefs.textSize] ?? 1;
+      const maxExtra = Math.max(0, Math.floor(Math.min(window.screen.availHeight, window.screen.availHeight / z)) - 600 - 40);
+      return Math.min(maxExtra, Math.max(0, Math.round(e + delta)));
+    });
+  }, []);
   const [form, setForm] = useState<FormSeed>({ key: 0, date: new Date() });
   const [restartPrompt, setRestartPrompt] = useState<TimeEntry | null>(null);
   /** Hidden next to a full-screen app until the pointer rests at the edge. */
@@ -189,7 +202,7 @@ export function NotchApp() {
     else setRestartPrompt(e);
   }, []);
 
-  const nav: Nav = { mode, set, back, openForm, requestResume, restartPrompt, setRestartPrompt, form };
+  const nav: Nav = { mode, set, back, openForm, requestResume, restartPrompt, setRestartPrompt, form, fitForm };
 
   // Start: load data, listen to the tray / hotkey / other windows, check for updates.
   useEffect(() => {
@@ -245,7 +258,8 @@ export function NotchApp() {
   const anchor = morphAnchor(style, edge, island);
   const tabSize = sizeFor("collapsed", style, wideTab);
   const peekSize = sizeFor("peek", style, wideTab);
-  const size = morphMode ? peekSize : sizeFor(mode, style, wideTab);
+  const base = morphMode ? peekSize : sizeFor(mode, style, wideTab);
+  const size = mode === "form" ? { w: base.w, h: base.h + formExtra } : base;
   const w = Math.round(size.w * zoom);
   const h = Math.round(size.h * zoom);
 
