@@ -604,6 +604,19 @@ export class AppStore {
     return ok;
   }
 
+  /**
+   * Sets a stopped entry's duration and nothing else (keito.ps1 edit); Undo puts the old duration back.
+   * The caller checks the form's rules (not running, not locked, 0 < hours < 24).
+   */
+  async setDuration(entry: TimeEntry, hours: number): Promise<boolean> {
+    const before = fmt.entryHours(entry);
+    if (!(await this.perform(() => this.keito.setHours(entry.id, hours)))) return false;
+    this.showToast(`Changed ${this.projectName(entry)} from ${fmt.hoursLabel(before)} to ${fmt.hoursLabel(hours)}`, async () => {
+      await this.perform(() => this.keito.setHours(entry.id, before));
+    });
+    return true;
+  }
+
   /** Deletes an entry; Undo recreates it. */
   async deleteEntry(entry: TimeEntry): Promise<boolean> {
     const hours = entry.id === this.running?.id ? this.elapsed / 3600 : entry.hours ?? 0;

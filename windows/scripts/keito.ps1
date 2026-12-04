@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Drive the running Keito Notch from a terminal or from Claude: status, start, log, stop.
+  Drive the running Keito Notch from a terminal or from Claude: status, start, log, stop, edit.
 
 .DESCRIPTION
   Hands the command to the running app (keito-notch.exe --remote ...), which books it with the same ticket
@@ -8,6 +8,9 @@
   CSD -> Service Desk with the customer as task) and shows the usual toast with Undo. Prints one JSON line: {"ok":..,"message":..,...}.
   'start' stops a running timer (the message names it). When a ruled ticket's customer doesn't settle the task,
   the refusal names Jira's customer and the closest tasks; pass -Task and the app remembers it for that customer.
+  'edit <id> <duration>' changes only the duration of one stopped entry, by the form's rules (not a running
+  timer, not an approved or invoiced entry, less than 24 hours); the reply has the before and after, the notch
+  offers Undo. 'status' and 'stop' give the entry id.
 
   Exit codes: 0 done · 1 refused (the message says why; nothing was booked) · 2 no answer from the app
   (outcome unknown: run 'status' before trying again, don't just repeat a 'log').
@@ -21,17 +24,18 @@
   keito.ps1 log CSD-1234 30m -Notes "Printer offline" -Date yesterday
   keito.ps1 log -Project "Rollout" -Task "Development" -Duration 1h30
   keito.ps1 stop
+  keito.ps1 edit 123456789 8h
   keito.ps1 install-skill
   keito.ps1 install-skill -SkillsDir C:\work\.claude\skills
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory, Position = 0)]
-  [ValidateSet('status', 'start', 'log', 'stop', 'install-skill')]
+  [ValidateSet('status', 'start', 'log', 'stop', 'edit', 'install-skill')]
   [string]$Command,
-  # Jira key (CSD-1234) or link.
+  # Jira key (CSD-1234) or link; for edit: the entry id.
   [Parameter(Position = 1)][string]$Ticket,
-  # 30m, 1h, 1h30, 1.5h, 1:30 (log only).
+  # 30m, 1h, 1h30, 1.5h, 1:30 (log and edit).
   [Parameter(Position = 2)][string]$Duration,
   # YYYY-MM-DD, today or yesterday (log only; default today).
   [string]$Date,
@@ -81,6 +85,11 @@ $request = [ordered]@{ id = $id; verb = $Command }
 foreach ($name in 'Ticket', 'Duration', 'Date', 'Notes', 'Project', 'Task') {
   $value = Get-Variable -Name $name -ValueOnly
   if ($value) { $request[$name.ToLowerInvariant()] = $value }
+}
+# edit's first argument is the entry id, not a ticket.
+if ($Command -eq 'edit' -and $request.Contains('ticket')) {
+  $request['entry'] = $request['ticket']
+  $request.Remove('ticket')
 }
 $json = $request | ConvertTo-Json -Compress
 if ($DryRun) { $json; exit 0 }
