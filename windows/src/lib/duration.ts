@@ -46,6 +46,16 @@ export function parseHours(raw: string): number | null {
   return positive(n);
 }
 
+/** The form's bounds on a duration: more than 0, less than 24 hours, to the hundredth of an hour. */
+export function formHours(h: number): number | null {
+  return positive(h);
+}
+
+/** A stopped entry's booked hours (Keito sends `hours`; `duration_seconds` when that's missing). */
+export function entryHours(e: { hours?: number | null; duration_seconds?: number | null }): number {
+  return e.hours ?? (e.duration_seconds ?? 0) / 3600;
+}
+
 function intOrNull(s: string): number | null {
   return /^\d+$/.test(s) ? parseInt(s, 10) : null;
 }

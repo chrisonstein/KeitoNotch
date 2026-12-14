@@ -22,6 +22,10 @@ describe("decodeRequest", () => {
     expect(decodeRequest(b64({ id: ID, verb: "delete" }))).toMatchObject({ ok: false, id: ID });
     expect(decodeRequest(b64({ id: ID, verb: "log", notes: 5 }))).toMatchObject({ ok: false, id: ID, error: "invalid notes" });
   });
+  it("edit carries the entry id", () => {
+    expect(decodeRequest(b64({ id: ID, verb: "edit", entry: "123", duration: "8h" })))
+      .toEqual({ ok: true, request: { id: ID, verb: "edit", entry: "123", duration: "8h" } });
+  });
 });
 
 describe("parseDuration", () => {
@@ -223,8 +227,118 @@ describe("runRemote: status and stop", () => {
     const c = fakeStore({ running, stopRunning: async () => false, lastError: "Keito is down" } as Partial<RemoteStore>);
     expect(await runRemote(req({ verb: "stop" }), c.s, now)).toMatchObject({ ok: false, message: "Keito is down" });
   });
+  it("status and stop name the entry id, so a wrong duration can be fixed with edit", async () => {
+    const done: TimeEntry = { id: "e0", hours: 0.5, project: { id: "ro", name: "Rollout" } };
+    const a = fakeStore({ running, elapsed: 1500, today: [done, running] });
+    expect(await runRemote(req({ verb: "status" }), a.s, now)).toMatchObject({
+      running: { id: "e1" }, today: { entries: [{ id: "e0" }, { id: "e1" }] },
+    });
+    const b = fakeStore({ running, elapsed: 600 });
+    expect(await runRemote(req({ verb: "stop" }), b.s, now)).toMatchObject({ ok: true, entry: "e1" });
+  });
   it("not connected: says so instead of acting", async () => {
     const { s } = fakeStore({ user: null });
     expect(await runRemote(req({ verb: "status" }), s, now)).toMatchObject({ ok: false, message: expect.stringMatching(/isn't connected/) });
+  });
+});
+
+describe("runRemote: edit changes the duration of one entry, by the form's rules", () => {
+  // The case that started it: a timer ran on overnight and stop booked all 17 hours.
+  const overnight: TimeEntry = {
+    id: "e17", spent_date: "2026-11-25", hours: 17, notes: "Rollout prep",
+    project: { id: "ro", name: "Rollout" }, task: { id: "t-dev", name: "Development" },
+  };
+  function editStore(over: Partial<RemoteStore> = {}) {
+    const calls: { entry: TimeEntry; hours: number }[] = [];
+    const f = fakeStore({
+      recent: [overnight],
+      weekEntries: [],
+      setDuration: async (entry: TimeEntry, hours: number) => {
+        calls.push({ entry, hours });
+        return true;
+      },
+      ...over,
+    } as Partial<RemoteStore>);
+    return { ...f, calls };
+  }
+
+  it("17 h → 8 h: only the duration, with before and after", async () => {
+    const { s, calls } = editStore();
+    const r = await runRemote(req({ verb: "edit", entry: "e17", duration: "8h" }), s, now);
+    expect(calls).toEqual([{ entry: overnight, hours: 8 }]);
+    expect(r).toMatchObject({
+      ok: true,
+      entry: "e17",
+      date: "2026-11-25",
+      project: "Rollout",
+      before: { minutes: 1020, duration: "17:00" },
+      after: { minutes: 480, duration: "8:00" },
+    });
+    expect(r.message).toBe("Changed Rollout / Development (2026-11-25) from 17:00 to 8:00. Undo in the notch.");
+  });
+
+  it("finds the entry in today, the week and the recent entries", async () => {
+    for (const where of ["today", "weekEntries", "recent"] as const) {
+      const { s, calls } = editStore({ recent: [], [where]: [overnight] } as Partial<RemoteStore>);
+      expect((await runRemote(req({ verb: "edit", entry: "e17", duration: "1h" }), s, now)).ok).toBe(true);
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  it("like the form: more than 0 and less than 24 hours, to the hundredth of an hour", async () => {
+    const { s, calls } = editStore();
+    expect((await runRemote(req({ verb: "edit", entry: "e17", duration: "20m" }), s, now)).ok).toBe(true);
+    expect(calls[0].hours).toBe(0.33);
+    for (const bad of ["24h", "0m", "90", "abc"]) {
+      const r = await runRemote(req({ verb: "edit", entry: "e17", duration: bad }), s, now);
+      expect(r.ok, bad).toBe(false);
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  it("like the form: a running timer's time can't be changed", async () => {
+    const live: TimeEntry = { ...overnight, is_running: true };
+    const { s, calls } = editStore({ recent: [live], running: live });
+    const r = await runRemote(req({ verb: "edit", entry: "e17", duration: "8h" }), s, now);
+    expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/Stop the timer/) });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("like the form: approved or invoiced entries can't be changed", async () => {
+    const { s, calls } = editStore({ recent: [{ ...overnight, is_locked: true }] });
+    const r = await runRemote(req({ verb: "edit", entry: "e17", duration: "8h" }), s, now);
+    expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/approved or invoiced/i) });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("like the form: required notes missing → refused (add them in the app)", async () => {
+    const { s, calls } = editStore({ requireNotes: true, recent: [{ ...overnight, notes: null }] });
+    const r = await runRemote(req({ verb: "edit", entry: "e17", duration: "8h" }), s, now);
+    expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/requires notes/) });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("only the duration: any other field is refused, nothing changes", async () => {
+    const { s, calls } = editStore();
+    for (const extra of [{ notes: "x" }, { project: "Rollout" }, { task: "Development" }, { date: "today" }, { ticket: "CSD-1" }]) {
+      const r = await runRemote(req({ verb: "edit", entry: "e17", duration: "8h", ...extra }), s, now);
+      expect(r, JSON.stringify(extra)).toMatchObject({ ok: false, message: expect.stringMatching(/only the duration/) });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("an id it can't find, or none, or no duration → refused", async () => {
+    const { s, calls } = editStore();
+    expect(await runRemote(req({ verb: "edit", entry: "nope", duration: "8h" }), s, now))
+      .toMatchObject({ ok: false, message: expect.stringMatching(/No entry nope/) });
+    expect((await runRemote(req({ verb: "edit", duration: "8h" }), s, now)).ok).toBe(false);
+    expect((await runRemote(req({ verb: "edit", entry: "e17" }), s, now)).ok).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("Keito refusing the change is a failure with Keito's reason", async () => {
+    const { s } = editStore({ setDuration: async () => false, lastError: "Entry is locked" } as Partial<RemoteStore>);
+    expect(await runRemote(req({ verb: "edit", entry: "e17", duration: "8h" }), s, now))
+      .toEqual({ id: ID, ok: false, message: "Entry is locked" });
   });
 });

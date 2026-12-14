@@ -6,13 +6,16 @@ import type { JiraIssue, Project, TaskItem, TimeEntry } from "./models";
 import { keyFromLink, looksLikeKey } from "./jira";
 import { addDays, dayKey, fromKey } from "./dates";
 import type { CustomerMatch } from "./ticketRules";
+import * as fmt from "./duration";
 
-export type Verb = "status" | "start" | "log" | "stop";
-const VERBS: Verb[] = ["status", "start", "log", "stop"];
+export type Verb = "status" | "start" | "log" | "stop" | "edit";
+const VERBS: Verb[] = ["status", "start", "log", "stop", "edit"];
 
 export interface RemoteRequest {
   id: string;
   verb: Verb;
+  /** edit: the Keito id of the entry whose duration changes (status and stop name it). */
+  entry?: string;
   /** Jira key or link. */
   ticket?: string;
   /** "30m", "1h", "1h30", "1.5h", "1:30". */
@@ -40,6 +43,8 @@ export type RemoteStore = Pick<
   | "running"
   | "elapsed"
   | "today"
+  | "weekEntries"
+  | "recent"
   | "todaySeconds"
   | "projects"
   | "requireNotes"
@@ -53,6 +58,7 @@ export type RemoteStore = Pick<
   | "tasksFor"
   | "submit"
   | "stopRunning"
+  | "setDuration"
 >;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -73,9 +79,9 @@ export function decodeRequest(b64: string): Decoded {
   const r = raw as Record<string, unknown>;
   const id = typeof r.id === "string" && UUID.test(r.id) ? r.id : null;
   if (!id) return { ok: false, id: null, error: "missing or invalid id" };
-  if (!VERBS.includes(r.verb as Verb)) return { ok: false, id, error: `unknown command "${String(r.verb)}" (status, start, log, stop)` };
+  if (!VERBS.includes(r.verb as Verb)) return { ok: false, id, error: `unknown command "${String(r.verb)}" (${VERBS.join(", ")})` };
   const request: RemoteRequest = { id, verb: r.verb as Verb };
-  for (const k of ["ticket", "duration", "date", "notes", "project", "task"] as const) {
+  for (const k of ["entry", "ticket", "duration", "date", "notes", "project", "task"] as const) {
     const v = r[k];
     if (v === undefined || v === null || v === "") continue;
     if (typeof v !== "string" || v.length > MAX_TEXT) return { ok: false, id, error: `invalid ${k}` };
@@ -206,6 +212,7 @@ const minutes = (seconds: number) => Math.round(seconds / 60);
 
 function describe(e: TimeEntry, s: RemoteStore, running: boolean) {
   return {
+    id: e.id,
     ticket: e.external_reference?.id ?? null,
     project: s.projectName(e),
     client: s.clientName(e) ?? null,
@@ -244,7 +251,39 @@ export async function runRemote(req: RemoteRequest, s: RemoteStore, now = new Da
         if (!r) return fail("No timer running");
         const label = `${s.projectName(r)} at ${minutes(s.elapsed)} min`;
         if (!(await s.stopRunning())) return fail(s.lastError ?? "Keito didn't stop the timer");
-        return { id: req.id, ok: true, message: `Stopped ${label} (Undo in the notch)` };
+        return { id: req.id, ok: true, message: `Stopped ${label} (Undo in the notch)`, entry: r.id };
+      }
+      case "edit": {
+        // One entry's duration and nothing else; the form's rules (EntryForm.tsx `timing`, `canSubmit`).
+        const other = (["ticket", "date", "notes", "project", "task"] as const).filter((k) => req[k] !== undefined);
+        if (other.length) return fail(`edit changes only the duration, not ${other.join(", ")}: keito.ps1 edit <id> <duration>`);
+        if (!req.entry) return fail("Which entry? keito.ps1 edit <id> <duration> ('status' and 'stop' give the id)");
+        if (!req.duration) return fail("How long? e.g. 30m, 1h, 1h30, 7.5h");
+        const parsed = parseDuration(req.duration);
+        const hours = parsed === null ? null : fmt.formHours(parsed);
+        if (hours === null) return fail(`"${req.duration}" is not a duration the form takes: more than 0 and less than 24 hours, e.g. 30m, 1h30, 7.5h`);
+        await s.refreshRunning();
+        const e = [...s.today, ...s.weekEntries, ...s.recent].find((x) => String(x.id) === req.entry);
+        if (!e) return fail(`No entry ${req.entry} among today's, the shown week's or your 30 latest entries: check the id with 'status'`);
+        if (e.is_running || e.id === s.running?.id) return fail("Stop the timer to change its time");
+        if (e.is_locked) return fail("Approved or invoiced entries can't be changed");
+        if (s.requireNotes && !e.notes?.trim()) return fail("Keito requires notes for this entry and it has none: add them in the app");
+        const before = fmt.entryHours(e);
+        if (!(await s.setDuration(e, hours))) return fail(s.lastError ?? "Keito didn't change the entry");
+        const span = (h: number) => ({ minutes: Math.round(h * 60), duration: fmt.hoursLabel(h) });
+        const label = `${s.projectName(e)}${e.task?.name ? ` / ${e.task.name}` : ""}`;
+        return {
+          id: req.id,
+          ok: true,
+          message: `Changed ${label} (${e.spent_date ?? "?"}) from ${fmt.hoursLabel(before)} to ${fmt.hoursLabel(hours)}. Undo in the notch.`,
+          entry: e.id,
+          date: e.spent_date ?? null,
+          project: s.projectName(e),
+          task: e.task?.name ?? null,
+          ticket: e.external_reference?.id ?? null,
+          before: span(before),
+          after: span(hours),
+        };
       }
       case "start":
       case "log": {
